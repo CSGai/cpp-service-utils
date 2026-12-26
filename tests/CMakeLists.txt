@@ -10,5 +10,6 @@ foreach(test_name test_aggregate test_datetime test_http test_service)
         target_compile_options(${test_name} PRIVATE /wd4267 /wd4996)
     endif()
 
-    gtest_discover_tests(${test_name})
+    # a windows ci runner can take longer than the 5s default to launch a fresh exe
+    gtest_discover_tests(${test_name} DISCOVERY_TIMEOUT 60)
 endforeach()

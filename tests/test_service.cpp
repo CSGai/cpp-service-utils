@@ -5,7 +5,6 @@
 
 #include <cstdlib>
 #include <stdexcept>
-#include <string>
 
 static void set_variable(const char* name, const char* value);
 

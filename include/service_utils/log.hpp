@@ -28,7 +28,7 @@ void set_level(Level level);
 /// "debug", "info", "warn" or "error"; anything else gives `fallback`
 Level parse_level(std::string_view name, Level fallback = Level::Info);
 
-/// LOG_LEVEL from the environment, Info when missing; throws std::runtime_error on an unknown name
+/// LOG_LEVEL from the environment in any case, Info when missing; throws std::runtime_error on an unknown name
 Level env_level();
 
 /// whether `level` currently passes the threshold, so hot loops can skip building fields

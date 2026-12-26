@@ -2,7 +2,9 @@
 
 #include "env_readers.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <csignal>
 #include <cstddef>
@@ -161,17 +163,20 @@ void install_crash_handlers()
 }
 
 /// @brief the level a name stands for
-/// @param name "debug", "info", "warn" or "error"
+/// @param name "debug", "info", "warn" or "error", in any case
 /// @return the level, nullopt for any other name
 static std::optional<Level> known_level(std::string_view name)
 {
-    if (name == "debug")
+    std::string lowered(name);
+    std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    if (lowered == "debug")
         return Level::Debug;
-    if (name == "info")
+    if (lowered == "info")
         return Level::Info;
-    if (name == "warn")
+    if (lowered == "warn")
         return Level::Warn;
-    if (name == "error")
+    if (lowered == "error")
         return Level::Error;
 
     return std::nullopt;
