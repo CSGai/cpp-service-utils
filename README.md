@@ -44,7 +44,7 @@ Fetched by the library, so a project using it declares neither:
 - [nlohmann/json](https://github.com/nlohmann/json) v3.12.0, with `JSON_ImplicitConversions` OFF unless set before the fetch
 - [GoogleTest](https://github.com/google/googletest) v1.18.0, only for the library's own tests
 
-Requires CMake 3.21 or newer. On Linux, curl needs the OpenSSL development files.
+Requires CMake 3.21 or newer. On Linux, GCC 14 or newer, and curl needs the OpenSSL development files.
 
 ## Build and test
 
