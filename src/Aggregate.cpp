@@ -8,9 +8,16 @@
 #include <cpr/cpr.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <deque>
+#include <iterator>
+#include <limits>
+#include <mutex>
+#include <optional>
+#include <ranges>
 #include <stop_token>
 #include <string>
 #include <unordered_map>
@@ -22,6 +29,116 @@ namespace utils::aggregate
 
 static std::string serialize_round(std::vector<nlohmann::json> round);
 static PostResult post_body(std::stop_token token, const std::string& body, size_t items, const std::string& endpoint, bool quiet, const SenderSettings& settings);
+
+Queue::Queue(QueueSettings settings)
+    : settings_(settings)
+{
+}
+
+void Queue::expect(const std::string& id, int interval)
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    sources_.emplace(id, Source{interval});
+}
+
+void Queue::push(nlohmann::json payload)
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+
+    if (items_.size() >= settings_.max_items)
+    {
+        items_.pop_front();
+        log::warn("queue", "queue full, oldest item dropped", {{"max_items", settings_.max_items}});
+    }
+
+    items_.push_back(std::move(payload));
+}
+
+void Queue::done(const std::string& id)
+{
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+
+        auto it = sources_.find(id);
+        if (it == sources_.end())
+        {
+            log::warn("queue", "done for unregistered source", {{"source", id}});
+            return;
+        }
+
+        it->second.reported = true;
+    }
+
+    cv_.notify_one();
+}
+
+void Queue::unregister(const std::string& id)
+{
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        sources_.erase(id);
+    }
+
+    cv_.notify_one();
+}
+
+std::vector<nlohmann::json> Queue::wait_round(std::stop_token st)
+{
+    std::unique_lock<std::mutex> lk(mutex_);
+
+    int tick = std::numeric_limits<int>::max();
+    for (const Source& src : std::views::values(sources_))
+        tick = std::min(tick, src.next_due);
+
+    const auto due_sources_reported = [&] {
+        if (sources_.empty())
+            return false;
+
+        for (const Source& src : std::views::values(sources_))
+            if (src.next_due == tick && !src.reported)
+                return false;
+
+        return true;
+    };
+
+    const bool all_reported = settings_.round_deadline
+                                  ? cv_.wait_until(lk, st, std::chrono::steady_clock::now() + *settings_.round_deadline, due_sources_reported)
+                                  : cv_.wait(lk, st, due_sources_reported);
+
+    if (!all_reported && !st.stop_requested())
+    {
+        nlohmann::json late = nlohmann::json::array();
+        for (const auto& [id, src] : sources_)
+            if (src.next_due == tick && !src.reported)
+                late.push_back(id);
+
+        log::warn("queue", "round deadline passed", {{"late", late}});
+    }
+
+    for (auto it = sources_.begin(); it != sources_.end();)
+    {
+        Source& src = it->second;
+
+        if (src.next_due == tick)
+        {
+            if (src.interval == 0)
+            {
+                it = sources_.erase(it);
+                continue;
+            }
+
+            src.reported = false;
+            src.next_due += src.interval;
+        }
+
+        ++it;
+    }
+
+    std::vector<nlohmann::json> round(std::make_move_iterator(items_.begin()), std::make_move_iterator(items_.end()));
+    items_.clear();
+
+    return round;
+}
 
 Sender::Sender(std::string endpoint, SenderSettings settings)
     : settings_(settings), routed_by_type_(false)
@@ -184,7 +301,7 @@ static PostResult post_body(std::stop_token token, const std::string& body, size
 {
     for (int attempt = 1; attempt <= settings.tries; ++attempt)
     {
-        const cpr::Response res = http::post_json(http::AbortAt::Forced, body, cpr::Url{endpoint}, cpr::Timeout{30000});
+        const cpr::Response res = http::post(cpr::Url{endpoint}, cpr::Header{{"Content-Type", "application/json"}}, cpr::Body{body}, cpr::Timeout{30000});
 
         if (res.status_code >= 200 && res.status_code < 300)
         {

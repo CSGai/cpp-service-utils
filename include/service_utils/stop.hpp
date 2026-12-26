@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <stop_token>
 
@@ -7,28 +8,14 @@
 namespace utils::stop
 {
 
-/// how far the process is into its stop
-enum class Level
-{
-    None,
-    Graceful,
-    Forced
-};
+/// any stop was asked for: start no new work and skip waits
+inline std::atomic<bool> requested{false};
 
-/// a first SIGTERM raises Graceful; a SIGINT or a second SIGTERM raises Forced
+/// the stop no longer waits for work in flight
+inline std::atomic<bool> forced{false};
+
+/// a first SIGTERM sets requested; a SIGINT or a second SIGTERM sets forced as well
 void install_handlers();
-
-/// @brief the level the signals have raised so far, which never goes back
-/// @return the level
-Level level();
-
-/// @brief whether any stop was asked for: start no new work and skip waits
-/// @return true on Graceful or Forced
-bool requested();
-
-/// @brief whether the stop no longer waits for work in flight
-/// @return true on Forced
-bool forced();
 
 /// @brief sleep until a wall clock time, following corrections of the clock
 /// @param deadline when to return

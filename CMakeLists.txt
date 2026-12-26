@@ -69,6 +69,7 @@ endif()
 # ========================
 add_library(service_utils STATIC
     src/Aggregate.cpp
+    src/Scheduler.cpp
     src/datetime.cpp
     src/env_readers.cpp
     src/http.cpp

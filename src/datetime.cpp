@@ -8,12 +8,38 @@
 #include <sstream>
 #include <string>
 
+using namespace std::chrono;
+
 namespace utils::datetime
 {
 
-static std::optional<std::chrono::sys_seconds> read_stamp(const std::string& text, const char* format);
-static std::chrono::minutes zone_offset(std::string zone);
+static std::optional<sys_seconds> read_stamp(const std::string& text, const char* format);
+static minutes zone_offset(std::string zone);
 static long new_york_offset_seconds(time_t epoch);
+
+NewYorkTime::NewYorkTime(time_t epoch)
+{
+    const time_t local = epoch - new_york_offset_seconds(epoch);
+    const sys_seconds local_time{seconds{local}};
+    const sys_days local_day = floor<days>(local_time);
+
+    date = fmt_utc(local, "%Y-%m-%d");
+    minute_of_day = (int)duration_cast<minutes>(local_time - local_day).count();
+    weekday = (int)std::chrono::weekday{local_day}.c_encoding();
+}
+
+std::optional<sys_seconds> parseStamp(const std::string& stamp)
+{
+    // rfc3339 has a dash after its year
+    if (stamp.size() > 4 && stamp[4] == '-')
+        return read_stamp(stamp, "%FT%T");
+
+    // rfc822 may open with a day name and leave out the seconds
+    const std::string date = stamp.substr(stamp.find(',') + 1);
+    const std::optional<sys_seconds> with_seconds = read_stamp(date, " %d %b %Y %T");
+
+    return with_seconds ? with_seconds : read_stamp(date, " %d %b %Y %H:%M");
+}
 
 std::string fmt_utc(time_t epoch, const char* fmt)
 {
@@ -30,19 +56,6 @@ std::string fmt_utc(time_t epoch, const char* fmt)
     return buf;
 }
 
-std::optional<std::chrono::sys_seconds> parseStamp(const std::string& stamp)
-{
-    // rfc3339 has a dash after its year
-    if (stamp.size() > 4 && stamp[4] == '-')
-        return read_stamp(stamp, "%FT%T");
-
-    // rfc822 may open with a day name and leave out the seconds
-    const std::string date = stamp.substr(stamp.find(',') + 1);
-    const std::optional<std::chrono::sys_seconds> with_seconds = read_stamp(date, " %d %b %Y %T");
-
-    return with_seconds ? with_seconds : read_stamp(date, " %d %b %Y %H:%M");
-}
-
 time_t to_utc(std::tm& t)
 {
 #if defined(_WIN32)
@@ -50,6 +63,42 @@ time_t to_utc(std::tm& t)
 #else
     return timegm(&t);
 #endif
+}
+
+sys_seconds now()
+{
+    return floor<seconds>(system_clock::now());
+}
+
+sys_seconds nextMinuteMark(seconds offset)
+{
+    sys_seconds current = now();
+    sys_seconds mark = floor<minutes>(current) + offset;
+
+    return mark > current ? mark : mark + minutes(1);
+}
+
+// system_clock is unix time in C++20, so flooring to days lands on UTC midnight
+time_t today_utc()
+{
+    return system_clock::to_time_t(floor<days>(system_clock::now()));
+}
+
+int current_year()
+{
+    return (int)year_month_day{floor<days>(system_clock::now())}.year();
+}
+
+sys_days firstOfThisMonth(sys_seconds now)
+{
+    year_month_day today{floor<days>(now)};
+    return sys_days{today.year() / today.month() / 1};
+}
+
+sys_days firstOfNextMonth(sys_seconds now)
+{
+    year_month_day today{floor<days>(now)};
+    return sys_days{(today.year() / today.month() + months(1)) / 1};
 }
 
 int days_until(int year, int month, int day, time_t today)
@@ -62,28 +111,14 @@ int days_until(int year, int month, int day, time_t today)
     return (int)((to_utc(t) - today) / 86400);
 }
 
-// system_clock is unix time in C++20, so flooring to days lands on UTC midnight
-time_t today_utc()
+seconds secondsOutside(sys_seconds stamp, sys_seconds from, sys_seconds to)
 {
-    using namespace std::chrono;
-    return system_clock::to_time_t(floor<days>(system_clock::now()));
-}
+    if (stamp < from)
+        return from - stamp;
+    if (stamp > to)
+        return stamp - to;
 
-int current_year()
-{
-    using namespace std::chrono;
-    return (int)year_month_day{floor<days>(system_clock::now())}.year();
-}
-
-NewYorkTime::NewYorkTime(time_t epoch)
-{
-    const time_t local = epoch - new_york_offset_seconds(epoch);
-    const std::chrono::sys_seconds local_time{std::chrono::seconds{local}};
-    const std::chrono::sys_days local_day = std::chrono::floor<std::chrono::days>(local_time);
-
-    date = fmt_utc(local, "%Y-%m-%d");
-    minute_of_day = (int)std::chrono::duration_cast<std::chrono::minutes>(local_time - local_day).count();
-    weekday = (int)std::chrono::weekday{local_day}.c_encoding();
+    return seconds(0);
 }
 
 time_t next_new_york_time(time_t after, int hour, int minute)
@@ -105,68 +140,15 @@ time_t next_new_york_time(time_t after, int hour, int minute)
     return after + 86400;
 }
 
-std::chrono::sys_seconds now()
-{
-    return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-}
-
-std::chrono::sys_seconds nextMinuteMark(std::chrono::seconds offset)
-{
-    using namespace std::chrono;
-
-    sys_seconds current = now();
-    sys_seconds mark = floor<minutes>(current) + offset;
-
-    return mark > current ? mark : mark + minutes(1);
-}
-
-std::chrono::sys_days startOfToday(std::chrono::sys_seconds now)
-{
-    using namespace std::chrono;
-    return floor<days>(now);
-}
-
-std::chrono::sys_days startOfTomorrow(std::chrono::sys_seconds now)
-{
-    using namespace std::chrono;
-    return floor<days>(now) + days(1);
-}
-
-std::chrono::sys_days firstOfThisMonth(std::chrono::sys_seconds now)
-{
-    using namespace std::chrono;
-
-    year_month_day today{floor<days>(now)};
-    return sys_days{today.year() / today.month() / 1};
-}
-
-std::chrono::sys_days firstOfNextMonth(std::chrono::sys_seconds now)
-{
-    using namespace std::chrono;
-
-    year_month_day today{floor<days>(now)};
-    return sys_days{(today.year() / today.month() + months(1)) / 1};
-}
-
-std::chrono::seconds secondsOutside(std::chrono::sys_seconds stamp, std::chrono::sys_seconds from, std::chrono::sys_seconds to)
-{
-    if (stamp < from)
-        return from - stamp;
-    if (stamp > to)
-        return stamp - to;
-
-    return std::chrono::seconds(0);
-}
-
 /// @brief read a wall time and the zone after it
 /// @param text the stamp
 /// @param format the wall time's format, down to its last whole unit
 /// @return the instant, nullopt when the text does not match the format
-static std::optional<std::chrono::sys_seconds> read_stamp(const std::string& text, const char* format)
+static std::optional<sys_seconds> read_stamp(const std::string& text, const char* format)
 {
     std::istringstream in{text};
-    std::chrono::sys_seconds wall_time{};
-    in >> std::chrono::parse(format, wall_time);
+    sys_seconds wall_time{};
+    in >> parse(format, wall_time);
 
     if (in.fail())
         return std::nullopt;
@@ -182,16 +164,16 @@ static std::optional<std::chrono::sys_seconds> read_stamp(const std::string& tex
 /// @brief how far a numeric zone is ahead of UTC
 /// @param zone the zone, e.g. "+05:30" or "-0400"
 /// @return the signed offset, 0 for a named, missing or malformed zone
-static std::chrono::minutes zone_offset(std::string zone)
+static minutes zone_offset(std::string zone)
 {
     std::erase(zone, ':');
 
     if (zone.size() != 5 || (zone[0] != '+' && zone[0] != '-') ||
         !std::all_of(zone.begin() + 1, zone.end(), [](unsigned char c) { return std::isdigit(c); }))
-        return std::chrono::minutes{0};
+        return minutes{0};
 
     const int hours_and_minutes = std::stoi(zone.substr(1));
-    const std::chrono::minutes offset = std::chrono::hours{hours_and_minutes / 100} + std::chrono::minutes{hours_and_minutes % 100};
+    const minutes offset = hours{hours_and_minutes / 100} + minutes{hours_and_minutes % 100};
 
     return zone[0] == '-' ? -offset : offset;
 }
@@ -201,8 +183,6 @@ static std::chrono::minutes zone_offset(std::string zone)
 /// @return 18000 in standard time, 14400 in daylight time (second Sunday of March 02:00 to first Sunday of November 02:00)
 static long new_york_offset_seconds(time_t epoch)
 {
-    using namespace std::chrono;
-
     const sys_seconds instant{seconds{epoch}};
     const year current_year = year_month_day{floor<days>(instant)}.year();
 

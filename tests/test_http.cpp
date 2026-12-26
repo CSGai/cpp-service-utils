@@ -55,14 +55,15 @@ TEST(Http, TheFirstSigtermAbortsGracefulRequestsTheSecondTheRestAndNeverFinishes
 
     std::raise(SIGTERM);
 
-    EXPECT_EQ(utils::stop::level(), utils::stop::Level::Graceful);
+    EXPECT_TRUE(utils::stop::requested);
+    EXPECT_FALSE(utils::stop::forced);
     EXPECT_EQ(graceful.wait_for(10s), std::future_status::ready);
     EXPECT_EQ(plain.wait_for(2500ms), std::future_status::timeout);
 
 
     std::raise(SIGTERM);
 
-    EXPECT_EQ(utils::stop::level(), utils::stop::Level::Forced);
+    EXPECT_TRUE(utils::stop::forced);
     EXPECT_EQ(plain.wait_for(10s), std::future_status::ready);
     EXPECT_EQ(never.wait_for(1500ms), std::future_status::timeout);
 

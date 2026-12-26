@@ -1,22 +1,16 @@
 #pragma once
 
-#include "log.hpp"
+#include <nlohmann/json.hpp>
 
-#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
-#include <iterator>
-#include <limits>
 #include <mutex>
-#include <nlohmann/json.hpp>
 #include <optional>
-#include <ranges>
 #include <stop_token>
 #include <string>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace utils::aggregate
@@ -30,145 +24,6 @@ struct QueueSettings
 
     /// drop the oldest item once the queue outgrows this, bounding memory while the sender sits in a post's retries
     size_t max_items = 2000;
-};
-
-/// thread-safe MPSC queue with a tick barrier: collectors push payloads and report done each run;
-/// the sender drains one round per tick once every collector due has reported or the round deadline passed
-class Queue
-{
-public:
-    /// @brief an empty queue that no collector is registered with yet
-    /// @param settings its bounds
-    explicit Queue(QueueSettings settings = {})
-        : settings_(settings)
-    {
-    }
-
-    /// register a collector and its run interval in minutes; interval 0 gates the first round only
-    void expect(const std::string& id, int interval)
-    {
-        std::lock_guard<std::mutex> lk(mutex_);
-        sources_.emplace(id, Source{interval});
-    }
-
-    /// @brief queue one item for the next round, dropping the oldest when the queue is full
-    /// @param payload the item
-    void push(nlohmann::json payload)
-    {
-        std::lock_guard<std::mutex> lk(mutex_);
-
-        if (items_.size() >= settings_.max_items)
-        {
-            items_.pop_front();
-            log::warn("queue", "queue full, oldest item dropped", {{"max_items", settings_.max_items}});
-        }
-
-        items_.push_back(std::move(payload));
-    }
-
-    /// mark the collector's current run finished, with or without data
-    void done(const std::string& id)
-    {
-        {
-            std::lock_guard<std::mutex> lk(mutex_);
-
-            auto it = sources_.find(id);
-            if (it == sources_.end())
-            {
-                log::warn("queue", "done for unregistered source", {{"source", id}});
-                return;
-            }
-
-            it->second.reported = true;
-        }
-
-        cv_.notify_one();
-    }
-
-    /// drop a collector so no barrier waits on it; an unknown id is ignored
-    void unregister(const std::string& id)
-    {
-        {
-            std::lock_guard<std::mutex> lk(mutex_);
-            sources_.erase(id);
-        }
-
-        cv_.notify_one();
-    }
-
-    /// wait until every collector due at the current tick reports (or stop, or the round deadline), then drain;
-    /// a late one-shot collector stops gating and a late recurring one moves to its next tick
-    std::vector<nlohmann::json> wait_round(std::stop_token st)
-    {
-        std::unique_lock<std::mutex> lk(mutex_);
-
-        int tick = std::numeric_limits<int>::max();
-        for (const Source& src : std::views::values(sources_))
-            tick = std::min(tick, src.next_due);
-
-        const auto due_sources_reported = [&] {
-            if (sources_.empty())
-                return false;
-
-            for (const Source& src : std::views::values(sources_))
-                if (src.next_due == tick && !src.reported)
-                    return false;
-
-            return true;
-        };
-
-        const bool all_reported = settings_.round_deadline
-                                      ? cv_.wait_until(lk, st, std::chrono::steady_clock::now() + *settings_.round_deadline, due_sources_reported)
-                                      : cv_.wait(lk, st, due_sources_reported);
-
-        if (!all_reported && !st.stop_requested())
-        {
-            nlohmann::json late = nlohmann::json::array();
-            for (const auto& [id, src] : sources_)
-                if (src.next_due == tick && !src.reported)
-                    late.push_back(id);
-
-            log::warn("queue", "round deadline passed", {{"late", late}});
-        }
-
-        for (auto it = sources_.begin(); it != sources_.end();)
-        {
-            Source& src = it->second;
-
-            if (src.next_due == tick)
-            {
-                if (src.interval == 0)
-                {
-                    it = sources_.erase(it);
-                    continue;
-                }
-
-                src.reported = false;
-                src.next_due += src.interval;
-            }
-
-            ++it;
-        }
-
-        std::vector<nlohmann::json> round(std::make_move_iterator(items_.begin()), std::make_move_iterator(items_.end()));
-        items_.clear();
-
-        return round;
-    }
-
-private:
-    struct Source
-    {
-        int interval;
-        int next_due = 0;
-        bool reported = false;
-    };
-
-    QueueSettings settings_;
-    std::mutex mutex_;
-    std::condition_variable_any cv_;
-    std::deque<nlohmann::json> items_;
-    std::unordered_map<std::string, Source> sources_;
 };
 
 /// payload type -> the url its items are posted to
@@ -185,6 +40,63 @@ struct SenderSettings
 
     /// the most serialized bytes kept for another post, for each route on its own; past it the oldest rounds are dropped
     size_t max_kept_bytes = 64 * 1024 * 1024;
+};
+
+/// how a post ended: a 2xx, a 4xx the receiver refused, or no answer
+enum class PostOutcome
+{
+    Posted,
+    Refused,
+    Failed
+};
+
+/// the outcome of a post, with the status and cpr error of the failing try
+struct PostResult
+{
+    PostOutcome outcome;
+    long status = 0;
+    std::string error;
+};
+
+/// thread-safe MPSC queue with a tick barrier: collectors push payloads and report done each run;
+/// the sender drains one round per tick once every collector due has reported or the round deadline passed
+class Queue
+{
+public:
+    /// @brief an empty queue that no collector is registered with yet
+    /// @param settings its bounds
+    explicit Queue(QueueSettings settings = {});
+
+    /// register a collector and its run interval in minutes; interval 0 gates the first round only
+    void expect(const std::string& id, int interval);
+
+    /// @brief queue one item for the next round, dropping the oldest when the queue is full
+    /// @param payload the item
+    void push(nlohmann::json payload);
+
+    /// mark the collector's current run finished, with or without data
+    void done(const std::string& id);
+
+    /// drop a collector so no barrier waits on it; an unknown id is ignored
+    void unregister(const std::string& id);
+
+    /// wait until every collector due at the current tick reports (or stop, or the round deadline), then drain;
+    /// a late one-shot collector stops gating and a late recurring one moves to its next tick
+    std::vector<nlohmann::json> wait_round(std::stop_token st);
+
+private:
+    struct Source
+    {
+        int interval;
+        int next_due = 0;
+        bool reported = false;
+    };
+
+    QueueSettings settings_;
+    std::mutex mutex_;
+    std::condition_variable_any cv_;
+    std::deque<nlohmann::json> items_;
+    std::unordered_map<std::string, Source> sources_;
 };
 
 /// posts a queue's rounds, keeping a round that got no answer to post again ahead of newer ones
@@ -232,22 +144,6 @@ private:
 
     // one per payload type, or a single one under ""
     std::unordered_map<std::string, Outbox> outboxes_;
-};
-
-/// how a post ended: a 2xx, a 4xx the receiver refused, or no answer
-enum class PostOutcome
-{
-    Posted,
-    Refused,
-    Failed
-};
-
-/// the outcome of a post, with the status and cpr error of the failing try
-struct PostResult
-{
-    PostOutcome outcome;
-    long status = 0;
-    std::string error;
 };
 
 /// @brief POST one round as a JSON array, retrying a 5xx or no answer; a 4xx is logged and never retried

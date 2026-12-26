@@ -13,49 +13,6 @@ namespace utils::http
 
 static std::string header_or_empty(const cpr::Response& response, const std::string& name);
 
-cpr::ProgressCallback abort_on_stop(AbortAt abort_at)
-{
-    // true lets the transfer go on
-    return cpr::ProgressCallback{[abort_at](auto...) {
-        switch (abort_at)
-        {
-        case AbortAt::Graceful:
-            return !stop::requested();
-        case AbortAt::Forced:
-            return !stop::forced();
-        case AbortAt::Never:
-            return true;
-        }
-
-        return true;
-    }};
-}
-
-void abort_on_stop(cpr::Session& session, AbortAt abort_at)
-{
-    session.SetProgressCallback(abort_on_stop(abort_at));
-}
-
-cpr::Response post_json(cpr::Session& session, std::string serialized_body)
-{
-    session.UpdateHeader(cpr::Header{{"Content-Type", "application/json"}});
-    session.SetBody(cpr::Body{std::move(serialized_body)});
-
-    return session.Post();
-}
-
-nlohmann::json json_200(const cpr::Response& response)
-{
-    if (response.status_code != 200)
-        return nullptr;
-
-    nlohmann::json body = nlohmann::json::parse(response.text, nullptr, false);
-    if (body.is_discarded())
-        return nullptr;
-
-    return body;
-}
-
 namespace detail
 {
 
@@ -101,6 +58,41 @@ ConditionalFetch judge_answer(cpr::Response response, const Validators& last, Ch
 }
 
 } // namespace detail
+
+cpr::ProgressCallback abort_on_stop(AbortAt abort_at)
+{
+    // true lets the transfer go on
+    return cpr::ProgressCallback{[abort_at](auto...) {
+        switch (abort_at)
+        {
+        case AbortAt::Graceful:
+            return !stop::requested;
+        case AbortAt::Forced:
+            return !stop::forced;
+        case AbortAt::Never:
+            return true;
+        }
+
+        return true;
+    }};
+}
+
+void abort_on_stop(cpr::Session& session, AbortAt abort_at)
+{
+    session.SetProgressCallback(abort_on_stop(abort_at));
+}
+
+nlohmann::json json_200(const cpr::Response& response)
+{
+    if (response.status_code != 200)
+        return nullptr;
+
+    nlohmann::json body = nlohmann::json::parse(response.text, nullptr, false);
+    if (body.is_discarded())
+        return nullptr;
+
+    return body;
+}
 
 /// @brief one header of an answer
 /// @param response the answer

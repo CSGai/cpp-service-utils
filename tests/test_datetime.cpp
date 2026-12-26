@@ -4,12 +4,11 @@
 
 #include <chrono>
 
+using namespace std::chrono;
 using utils::datetime::parseStamp;
 
 TEST(Datetime, ParseStampReadsBothFormatsAndAnswersEmptyOnWhatItCannotRead)
 {
-    using namespace std::chrono;
-
     const sys_seconds instant = sys_days{2026y / September / 22} + hours{14};
 
     EXPECT_EQ(parseStamp("2026-09-22T14:00:00Z"), instant);

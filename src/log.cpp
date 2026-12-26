@@ -78,11 +78,6 @@ void set_level(Level level)
     threshold.store(level, std::memory_order_relaxed);
 }
 
-Level parse_level(std::string_view name, Level fallback)
-{
-    return known_level(name).value_or(fallback);
-}
-
 Level env_level()
 {
     const std::optional<std::string> name = env::read("LOG_LEVEL");
@@ -94,6 +89,20 @@ Level env_level()
         throw std::runtime_error("invalid LOG_LEVEL in environment");
 
     return *level;
+}
+
+void install_crash_handlers()
+{
+    std::set_terminate(on_terminate);
+
+    // SIGBUS does not exist on windows
+    fatal_count = 0;
+    prepare_signal(SIGSEGV, "SIGSEGV");
+    prepare_signal(SIGABRT, "SIGABRT");
+    prepare_signal(SIGFPE, "SIGFPE");
+#ifdef SIGBUS
+    prepare_signal(SIGBUS, "SIGBUS");
+#endif
 }
 
 bool enabled(Level level)
@@ -126,11 +135,6 @@ void write(Level level, std::string_view src, std::string_view msg, const nlohma
     std::cout << text << '\n' << std::flush;
 }
 
-std::string clip(const std::string& text)
-{
-    return text.substr(0, MAX_CLIPPED_CHARS);
-}
-
 void failure(std::string_view src, std::string_view msg, const cpr::Response& res, nlohmann::json fields)
 {
     if (!enabled(Level::Warn))
@@ -148,18 +152,9 @@ void failure(std::string_view src, std::string_view msg, const cpr::Response& re
     write(Level::Warn, src, msg, fields);
 }
 
-void install_crash_handlers()
+std::string clip(const std::string& text)
 {
-    std::set_terminate(on_terminate);
-
-    // SIGBUS does not exist on windows
-    fatal_count = 0;
-    prepare_signal(SIGSEGV, "SIGSEGV");
-    prepare_signal(SIGABRT, "SIGABRT");
-    prepare_signal(SIGFPE, "SIGFPE");
-#ifdef SIGBUS
-    prepare_signal(SIGBUS, "SIGBUS");
-#endif
+    return text.substr(0, MAX_CLIPPED_CHARS);
 }
 
 /// @brief the level a name stands for

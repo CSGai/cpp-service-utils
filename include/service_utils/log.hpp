@@ -25,11 +25,12 @@ void set_service(std::string_view service);
 /// drop anything below `level`; defaults to Info
 void set_level(Level level);
 
-/// "debug", "info", "warn" or "error"; anything else gives `fallback`
-Level parse_level(std::string_view name, Level fallback = Level::Info);
-
 /// LOG_LEVEL from the environment in any case, Info when missing; throws std::runtime_error on an unknown name
 Level env_level();
+
+/// uncaught exceptions and fatal signals leave one src "crash" line before the process dies;
+/// call after set_service, since the signal lines bake the name in
+void install_crash_handlers();
 
 /// whether `level` currently passes the threshold, so hot loops can skip building fields
 bool enabled(Level level);
@@ -62,16 +63,12 @@ inline void error(std::string_view src, std::string_view msg, const nlohmann::js
         write(Level::Error, src, msg, fields);
 }
 
+/// warn with the response's status, cpr's error when the request failed and the body cut to 500 chars when one came back
+void failure(std::string_view src, std::string_view msg, const cpr::Response& res, nlohmann::json fields = {});
+
 /// @brief cut upstream text to what one log line carries
 /// @param text the text
 /// @return its first 500 characters
 std::string clip(const std::string& text);
-
-/// warn with the response's status, cpr's error when the request failed and the body cut to 500 chars when one came back
-void failure(std::string_view src, std::string_view msg, const cpr::Response& res, nlohmann::json fields = {});
-
-/// uncaught exceptions and fatal signals leave one src "crash" line before the process dies;
-/// call after set_service, since the signal lines bake the name in
-void install_crash_handlers();
 
 } // namespace utils::log
