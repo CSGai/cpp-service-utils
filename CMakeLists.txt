@@ -77,8 +77,9 @@ add_library(service_utils STATIC
     src/service.cpp
     src/stop.cpp
 )
+target_compile_features(service_utils PUBLIC cxx_std_20)
 
-# the second directory is for the headers' includes of each other by bare name
+# the second directory lets src/ include the headers by bare name
 target_include_directories(service_utils
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/service_utils

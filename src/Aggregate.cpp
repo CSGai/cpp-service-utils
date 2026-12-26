@@ -169,7 +169,7 @@ static std::string serialize_round(std::vector<nlohmann::json> round)
     for (nlohmann::json& payload : round)
         body.push_back(std::move(payload));
 
-    return body.dump();
+    return body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 /// @brief POST a serialized round, retrying a 5xx or no answer
